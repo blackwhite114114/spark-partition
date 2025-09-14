@@ -1,14 +1,23 @@
+# -*- coding: utf-8 -*-
+# @Time    : 2024/6/15
+# @Author  : ChatGPT-4
+# @github  :            
+# spark_gcn_traffic_prediction.py
+# 使用Spark和GraphFrames实现GCN进行交通流预测的示例代码
+# 该代码生成测试数据，构建图神经网络模型，并进行训练和评估
+# 该代码假设GraphFrames已正确安装并配置
+# 运行该代码需要一个支持Spark的环境
+# 注意：GraphFrames的安装和配置可能因环境而异，具体请参考官方文档
+# 该代码仅用于教学和演示目的，实际应用中可能需要更复杂的处理
+# 该代码生成的测试数据是随机的，实际应用中应使用真实的交通流数据和路网结构
+# 该代码的性能和结果可能因环境和数据而异
+# 该代码仅实现了GCN的基本功能，实际应用中可能需要更复杂的图神经网络模型
 import numpy as np
 import pandas as pd
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import *
 from pyspark.sql.types import *
-try:
-    from graphframes import GraphFrame
-    HAS_GRAPHFRAMES = True
-except ImportError:
-    print("GraphFrame not available, will use basic Spark operations")
-    HAS_GRAPHFRAMES = False
+from graphframes import GraphFrame
 import h5py
 
 def setup_spark():
@@ -35,46 +44,33 @@ def setup_spark():
     
     return spark
 
-def generate_test_data(spark):
+def load_test_data(spark):
     """
-    生成测试数据：路网结构和交通流数据
+    加载测试数据：路网结构和交通流数据
     :param spark: SparkSession
     :return: graph, flow_data
     """
-    # 生成测试路网结构数据 (节点和边)
-    # 创建一个简单的路网，包含10个节点和它们之间的连接关系
+    # 生成测试路网结构数据
     edges_data = [
-        (0, 1, 5), (1, 0, 5),  # 节点0和1之间有连接，权重为5
-        (1, 2, 3), (2, 1, 3),  # 节点1和2之间有连接，权重为3
-        (2, 3, 7), (3, 2, 7),  # 节点2和3之间有连接，权重为7
-        (3, 4, 2), (4, 3, 2),  # 节点3和4之间有连接，权重为2
-        (4, 5, 4), (5, 4, 4),  # 节点4和5之间有连接，权重为4
-        (5, 6, 6), (6, 5, 6),  # 节点5和6之间有连接，权重为6
-        (6, 7, 8), (7, 6, 8),  # 节点6和7之间有连接，权重为8
-        (7, 8, 1), (8, 7, 1),  # 节点7和8之间有连接，权重为1
-        (8, 9, 9), (9, 8, 9),  # 节点8和9之间有连接，权重为9
-        (0, 5, 10), (5, 0, 10), # 节点0和5之间有连接，权重为10
-        (1, 6, 12), (6, 1, 12), # 节点1和6之间有连接，权重为12
-        (2, 7, 15), (7, 2, 15), # 节点2和7之间有连接，权重为15
-        (3, 8, 11), (8, 3, 11), # 节点3和8之间有连接，权重为11
-        (4, 9, 13), (9, 4, 13)  # 节点4和9之间有连接，权重为13
+        (0, 1, 1.0), (1, 0, 1.0),
+        (1, 2, 1.0), (2, 1, 1.0),
+        (2, 3, 1.0), (3, 2, 1.0),
+        (3, 4, 1.0), (4, 3, 1.0),
+        (4, 5, 1.0), (5, 4, 1.0),
+        (5, 6, 1.0), (6, 5, 1.0),
+        (6, 7, 1.0), (7, 6, 1.0),
+        (7, 8, 1.0), (8, 7, 1.0),
+        (8, 9, 1.0), (9, 8, 1.0),
+        (9, 0, 1.0), (0, 9, 1.0)
     ]
-    
     edges_df = spark.createDataFrame(edges_data, ["src", "dst", "weight"])
     
-    # 创建节点DataFrame
-    nodes_data = [(i,) for i in range(10)]  # 10个节点
+    # 从边数据中提取节点
+    nodes_data = [(i,) for i in range(10)]
     nodes_df = spark.createDataFrame(nodes_data, ["id"])
     
     # 创建GraphFrame
-    graph = None
-    global HAS_GRAPHFRAMES
-    if HAS_GRAPHFRAMES:
-        try:
-            graph = GraphFrame(nodes_df, edges_df)
-        except Exception as e:
-            print(f"Could not create GraphFrame: {e}")
-            HAS_GRAPHFRAMES = False
+    graph = GraphFrame(nodes_df, edges_df)
     
     # 生成测试交通流数据 (模拟5天的交通流数据，每5分钟一个数据点)
     np.random.seed(42)  # 固定随机种子以便结果可重现
@@ -90,8 +86,10 @@ def generate_test_data(spark):
         hour = (t * 5 // 60) % 24  # 小时数
         # 早晚高峰增加流量
         if (7 <= hour <= 9) or (17 <= hour <= 19):
-            flow_data[:, t, :] *= np.random.uniform(1.2, 1.5, size=(num_nodes, 1))
-    
+            # 为所有节点应用相同的放大因子
+            multiplier = np.random.uniform(1.2, 1.5)
+            flow_data[:, t, :] *= multiplier
+            
     return graph, flow_data
 
 def preprocess_flow_data(flow_data):
@@ -178,10 +176,6 @@ def gcn_layer(spark, graph, features_df, hidden_dim):
     :param hidden_dim: 隐藏层维度
     :return: 经过GCN层处理后的特征
     """
-    if not HAS_GRAPHFRAMES:
-        # 如果没有GraphFrames，使用简化版实现
-        return features_df
-    
     # 1. 计算度矩阵的逆平方根
     # 计算每个节点的度
     degrees = graph.degrees
@@ -234,28 +228,23 @@ def gcn_prediction_model(spark, graph, train_dataset, test_dataset):
         num_nodes = data_x.shape[0]
         
         # 简化的GCN操作：使用邻居节点的平均值作为预测
-        if HAS_GRAPHFRAMES and graph:
-            # 获取每个节点的邻居
-            # 创建特征DataFrame
-            features_list = [(i, float(np.mean(data_x[i]))) for i in range(num_nodes)]
-            features_df = spark.createDataFrame(features_list, ["id", "feature"])
-            
-            # 应用GCN层
-            try:
-                gcn_output = gcn_layer(spark, graph, features_df, 16)
-                # 收集结果并转换为numpy数组
-                pred_values = gcn_output.select("id", "gcn_output").collect()
-                pred = np.array([row.gcn_output for row in sorted(pred_values, key=lambda x: x.id)]).reshape(-1, 1)
-            except Exception as e:
-                print(f"GCN layer failed, using mean prediction: {e}")
-                pred = np.mean(data_x, axis=1, keepdims=True)
-        else:
-            # 如果没有GraphFrames，使用简单的平均值预测
+        # 创建特征DataFrame
+        features_list = [(i, float(np.mean(data_x[i]))) for i in range(num_nodes)]
+        features_df = spark.createDataFrame(features_list, ["id", "feature"])
+        
+        # 应用GCN层
+        try:
+            gcn_output = gcn_layer(spark, graph, features_df, 16)
+            # 收集结果并转换为numpy数组
+            pred_values = gcn_output.select("id", "gcn_output").collect()
+            pred = np.array([row.gcn_output for row in sorted(pred_values, key=lambda x: x.id)]).reshape(-1, 1)
+        except Exception as e:
+            print(f"GCN layer failed, using mean prediction: {e}")
             pred = np.mean(data_x, axis=1, keepdims=True)
-            
+        
         predictions.append(pred)
     
-    return predictions
+    return np.array(predictions)
 
 def recover_data(max_data, min_data, data):
     """
@@ -295,14 +284,11 @@ def main():
     # 设置检查点目录，用于GraphFrames算法
     spark.sparkContext.setCheckpointDir("/tmp/spark-checkpoint")
     
-    # 生成测试数据
-    graph, flow_data = generate_test_data(spark)
+    # 加载测试数据
+    graph, flow_data = load_test_data(spark)
     
-    if graph and HAS_GRAPHFRAMES:
-        print("Graph nodes: ", graph.vertices.count())
-        print("Graph edges: ", graph.edges.count())
-    else:
-        print("Using basic Spark DataFrames")
+    print("Graph nodes: ", graph.vertices.count())
+    print("Graph edges: ", graph.edges.count())
     
     print(f"Flow data shape: {flow_data.shape}")
     
@@ -346,30 +332,25 @@ def main():
     # 保存结果到HDF5文件
     result_file = "spark_gcn_result.h5"
     with h5py.File(result_file, "w") as f:
-        # 重构数据形状为[N, T, D]
-        pred_reshaped = recovered_pred.reshape(-1, len(test_dataset), 1)
-        target_reshaped = recovered_target.reshape(-1, len(test_dataset), 1)
-        
-        f["predict"] = pred_reshaped
-        f["target"] = target_reshaped
+        # 保存一维数组，后续可视化时再进行处理
+        f["predict"] = recovered_pred
+        f["target"] = recovered_target
     
     print(f"Results saved to {result_file}")
     
     # 展示图的一些基本分析
-    if graph and HAS_GRAPHFRAMES:
-        try:
-            # 计算节点的度
-            degrees = graph.degrees
-            print("Graph degree statistics:")
-            degrees.describe().show()
-            
-            # 计算连接组件
-            cc = graph.connectedComponents()
-            print("Number of connected components: ", cc.select("component").distinct().count())
-        except Exception as e:
-            print(f"Graph analysis failed: {e}")
-    else:
-        print("Graph analysis skipped due to GraphFrame unavailability")
+    # 计算节点的度
+    degrees = graph.degrees
+    print("Graph degree statistics:")
+    degrees.describe().show()
+    
+    # 计算连接组件
+    cc = graph.connectedComponents()
+    print("Number of connected components: ", cc.select("component").distinct().count())
+    
+    # 可视化部分结果（使用前24个时间点的数据）
+    visualize_result(result_file, 0, [0, 24], "spark_gcn_prediction")
+    print("Visualization saved to spark_gcn_prediction.png")
     
     spark.stop()
 
