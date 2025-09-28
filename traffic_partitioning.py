@@ -24,7 +24,7 @@ def setup_spark():
     spark = SparkSession.builder \
         .appName("Traffic Partitioning with GraphFrames") \
         .master("local[*]") \
-        .config("spark.jars.packages", "graphframes:graphframes:0.8.2-spark3.1-s_2.12") \
+        .config("spark.jars.packages", "graphframes:graphframes:0.8.3-spark3.5-s_2.13") \
         .config("spark.sql.warehouse.dir", "/tmp") \
         .config("spark.driver.host", "localhost") \
         .config("spark.driver.bindAddress", "127.0.0.1") \
