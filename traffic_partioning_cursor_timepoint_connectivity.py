@@ -155,41 +155,23 @@ def build_similarity_from_values(values: np.ndarray, method: str = "l1_norm", si
     return sim.astype(np.float32)
 
 
-def build_graph_with_connectivity(spark, sim: np.ndarray, components: list[list[int]], threshold: float, knn: int | None):
+def build_graph_with_connectivity(spark, sim: np.ndarray, components: list[list[int]], threshold: float):
     N = sim.shape[0]
     nodes_df = spark.createDataFrame([(i,) for i in range(N)], ["id"])
     edges = []
 
-    if knn is not None and knn > 0:
-        # 每个组件内做 kNN
-        for comp in components:
-            comp_arr = np.array(comp, dtype=int)
-            for idx_i, i in enumerate(comp_arr):
-                row = sim[i, comp_arr]  # 只看组件内
-                # i 对应的位置置 -inf 以便排除自身
-                order_idx = np.argsort(row)[::-1]
-                picked = 0
-                for k in order_idx:
-                    j = int(comp_arr[k])
-                    if j == i:
-                        continue
-                    edges.append((int(i), int(j), float(1.0 - sim[i, j])))
-                    picked += 1
-                    if picked >= knn:
-                        break
-    else:
-        # 阈值：仅在组件内连双向边
-        for comp in components:
-            comp_arr = np.array(comp, dtype=int)
-            L = len(comp_arr)
-            for a in range(L):
-                i = int(comp_arr[a])
-                for b in range(a + 1, L):
-                    j = int(comp_arr[b])
-                    if sim[i, j] >= threshold:
-                        w = float(1.0 - sim[i, j])
-                        edges.append((i, j, w))
-                        edges.append((j, i, w))
+    # 阈值：仅在组件内连双向边
+    for comp in components:
+        comp_arr = np.array(comp, dtype=int)
+        L = len(comp_arr)
+        for a in range(L):
+            i = int(comp_arr[a])
+            for b in range(a + 1, L):
+                j = int(comp_arr[b])
+                if sim[i, j] >= threshold:
+                    w = float(1.0 - sim[i, j])
+                    edges.append((i, j, w))
+                    edges.append((j, i, w))
 
     edges_df = spark.createDataFrame(edges, ["src", "dst", "weight"])
     graph = GraphFrame(nodes_df, edges_df)
@@ -253,7 +235,7 @@ def main():
     parser.add_argument("--sim_method", type=str, default="l1_norm", choices=["l1_norm", "gaussian"], help="相似度方法")
     parser.add_argument("--sigma", type=float, default=0.2, help="高斯核sigma，仅在gaussian时有效")
     parser.add_argument("--threshold", type=float, default=0.7, help="相似度阈值（阈值模式）")
-    parser.add_argument("--knn", type=int, default=5, help="kNN构边（>0启用，0禁用）")
+    # parser.add_argument("--knn", type=int, default=5, help="kNN构边（>0启用，0禁用）")
     parser.add_argument("--max_iter", type=int, default=10, help="LPA最大迭代次数")
     args = parser.parse_args()
 
@@ -276,8 +258,7 @@ def main():
         sim = build_similarity_from_values(values, method=args.sim_method, sigma=args.sigma)
         print("相似性矩阵完成")
 
-        knn_val = args.knn if args.knn and args.knn > 0 else None
-        graph = build_graph_with_connectivity(spark, sim, components, threshold=args.threshold, knn=knn_val)
+        graph = build_graph_with_connectivity(spark, sim, components, threshold=args.threshold)
         print(f"图构建完成: 顶点={graph.vertices.count()}, 边={graph.edges.count()}")
 
         res = graph.labelPropagation(maxIter=args.max_iter)
