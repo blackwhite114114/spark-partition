@@ -153,6 +153,87 @@ def build_graph_with_connectivity(spark, sim: np.ndarray, edges: list[tuple[int,
     return graph
 
 
+def build_subgraphs_from_seed_expansion(spark, edges: list[tuple[int, int]], sim: np.ndarray, threshold: float, max_nodes_per_subgraph: int = None):
+    """
+    基于种子节点逐步扩展构建子图
+    
+    参数:
+    - spark: SparkSession
+    - edges: 原始边列表
+    - sim: 相似度矩阵
+    - threshold: 相似度阈值
+    - max_nodes_per_subgraph: 每个子图最大节点数，None表示无限制
+    
+    返回:
+    - subgraphs: 子图列表，每个元素为(node_list, edge_list)
+    """
+    # 构建邻接表
+    adj = defaultdict(set)
+    all_nodes = set()
+    for u, v in edges:
+        adj[u].add(v)
+        adj[v].add(u)
+        all_nodes.add(u)
+        all_nodes.add(v)
+    
+    # 未访问节点集合
+    unvisited = set(all_nodes)
+    subgraphs = []
+    subgraph_id = 0
+    
+    # 当还有未访问节点时继续
+    while unvisited:
+        # 任选一个未访问节点作为种子
+        seed = unvisited.pop()
+        visited_nodes = {seed}
+        subgraph_edges = []
+        frontier = {seed}
+        
+        # 从种子节点开始扩展
+        while frontier and (max_nodes_per_subgraph is None or len(visited_nodes) < max_nodes_per_subgraph):
+            next_frontier = set()
+            for node in frontier:
+                # 检查邻居节点
+                for neighbor in adj[node]:
+                    # 如果邻居未访问且满足相似度阈值
+                    if neighbor in unvisited and sim[node, neighbor] >= threshold:
+                        # 添加到当前子图
+                        visited_nodes.add(neighbor)
+                        unvisited.remove(neighbor)
+                        next_frontier.add(neighbor)
+                        # 添加边
+                        subgraph_edges.append((node, neighbor, float(sim[node, neighbor])))
+                        subgraph_edges.append((neighbor, node, float(sim[node, neighbor])))  # 无向图
+            
+            frontier = next_frontier
+            # 如果没有新的节点可以添加，则停止扩展
+            if not frontier:
+                break
+        
+        # 创建子图
+        if visited_nodes:
+            subgraphs.append({
+                'id': subgraph_id,
+                'nodes': list(visited_nodes),
+                'edges': subgraph_edges
+            })
+            subgraph_id += 1
+    
+    return subgraphs
+
+
+def create_partition_dataframe(spark, subgraphs):
+    """
+    将子图列表转换为分区DataFrame
+    """
+    partition_data = []
+    for subgraph in subgraphs:
+        for node in subgraph['nodes']:
+            partition_data.append((node, subgraph['id']))
+    
+    return spark.createDataFrame(partition_data, ["id", "label"])
+
+
 def visualize_and_save(res_df, sim: np.ndarray, out_png: str, title: str):
     data = res_df.collect()
     node_ids = [row['id'] for row in data]
@@ -226,17 +307,31 @@ def main():
         print(f"数据: T,N,D={arr.shape}, timepoint 向量形状={values.shape}")
 
         edges = read_edges_from_csv(args.csv)
+<<<<<<< Updated upstream
         # 移除compute_components调用，因为我们直接使用edges进行物理连接检查
+=======
+        print(f"读取到的边数量: {len(edges)}")
+>>>>>>> Stashed changes
 
         sim = build_similarity_from_values(values, method=args.sim_method, sigma=args.sigma)
         print("相似性矩阵完成")
 
+<<<<<<< Updated upstream
         graph = build_graph_with_connectivity(spark, sim, edges, threshold=args.threshold)
         print(f"图构建完成: 顶点={graph.vertices.count()}, 边={graph.edges.count()}")
 
         res = graph.labelPropagation(maxIter=args.max_iter)
+=======
+        # 使用基于种子节点扩展的方法构建子图
+        subgraphs = build_subgraphs_from_seed_expansion(spark, edges, sim, threshold=args.threshold)
+        print(f"构建完成，共 {len(subgraphs)} 个子图")
+        
+        # 创建分区结果DataFrame
+        res = create_partition_dataframe(spark, subgraphs)
+        
+>>>>>>> Stashed changes
         stats = res.groupBy("label").count().orderBy(desc("count"))
-        print("标签传播完成，分区统计：")
+        print("分区统计：")
         stats.show()
 
         # 保存
