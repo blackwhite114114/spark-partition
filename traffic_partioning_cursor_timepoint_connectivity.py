@@ -115,27 +115,6 @@ def read_edges_from_csv(csv_path: str) -> list[tuple[int, int]]:
     return edges
 
 
-def compute_components(edges: list[tuple[int, int]]):
-    adj: dict[int, set[int]] = defaultdict(set)
-    for u, v in edges:
-        adj[u].add(v)
-        adj[v].add(u)
-    nodes = set(adj.keys())
-    seen: set[int] = set()
-    components: list[list[int]] = []
-    for s in list(nodes):
-        if s in seen:
-            continue
-        stack=[s]; comp=[]; seen.add(s)
-        while stack:
-            x=stack.pop(); comp.append(x)
-            for y in adj.get(x,()):
-                if y not in seen:
-                    seen.add(y); stack.append(y)
-        components.append(sorted(comp))
-    # 还要覆盖无邻接但在 0..N-1 中的节点？
-    return components
-
 
 def build_similarity_from_values(values: np.ndarray, method: str = "l1_norm", sigma: float = 0.2) -> np.ndarray:
     N = values.shape[0]
@@ -155,25 +134,21 @@ def build_similarity_from_values(values: np.ndarray, method: str = "l1_norm", si
     return sim.astype(np.float32)
 
 
-def build_graph_with_connectivity(spark, sim: np.ndarray, components: list[list[int]], threshold: float):
+def build_graph_with_connectivity(spark, sim: np.ndarray, edges: list[tuple[int, int]], threshold: float):
     N = sim.shape[0]
     nodes_df = spark.createDataFrame([(i,) for i in range(N)], ["id"])
-    edges = []
+    edges_set = set(edges)  # 转换为集合以提高查询效率
+    edges_list = []
 
-    # 阈值：仅在组件内连双向边
-    for comp in components:
-        comp_arr = np.array(comp, dtype=int)
-        L = len(comp_arr)
-        for a in range(L):
-            i = int(comp_arr[a])
-            for b in range(a + 1, L):
-                j = int(comp_arr[b])
-                if sim[i, j] >= threshold:
-                    w = float(1.0 - sim[i, j])
-                    edges.append((i, j, w))
-                    edges.append((j, i, w))
+    # 阈值：仅在直接连接的节点间建立边
+    for i, j in edges_set:
+        # 检查节点是否直接相连且相似度满足阈值
+        if sim[i, j] >= threshold:
+            w = float(1.0 - sim[i, j])
+            edges_list.append((i, j, w))
+            edges_list.append((j, i, w))
 
-    edges_df = spark.createDataFrame(edges, ["src", "dst", "weight"])
+    edges_df = spark.createDataFrame(edges_list, ["src", "dst", "weight"])
     graph = GraphFrame(nodes_df, edges_df)
     return graph
 
@@ -251,14 +226,12 @@ def main():
         print(f"数据: T,N,D={arr.shape}, timepoint 向量形状={values.shape}")
 
         edges = read_edges_from_csv(args.csv)
-        components = compute_components(edges)
-        comp_sizes = sorted([len(c) for c in components], reverse=True)
-        print(f"拓扑组件数量: {len(components)}, 规模Top5: {comp_sizes[:5]}")
+        # 移除compute_components调用，因为我们直接使用edges进行物理连接检查
 
         sim = build_similarity_from_values(values, method=args.sim_method, sigma=args.sigma)
         print("相似性矩阵完成")
 
-        graph = build_graph_with_connectivity(spark, sim, components, threshold=args.threshold)
+        graph = build_graph_with_connectivity(spark, sim, edges, threshold=args.threshold)
         print(f"图构建完成: 顶点={graph.vertices.count()}, 边={graph.edges.count()}")
 
         res = graph.labelPropagation(maxIter=args.max_iter)
